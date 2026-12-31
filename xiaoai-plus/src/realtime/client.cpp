@@ -544,7 +544,7 @@ bool Client::OpenConnection(std::chrono::milliseconds timeout) {
       }
       if (msg->type == ix::WebSocketMessageType::Close && std::string_view(phase) == "closed")
         kLog->info("handshake/socket event=close phase=closed http_status=0 X-Tt-Logid=unavailable");
-      else
+      else {
         std::string safe_reason = msg->type == ix::WebSocketMessageType::Error ? msg->errorInfo.reason : msg->closeInfo.reason;
         if (!cfg_.realtime.api_key.empty()) {
           size_t pos;
@@ -554,6 +554,7 @@ bool Client::OpenConnection(std::chrono::milliseconds timeout) {
         kLog->warn("handshake/socket event={} phase={} http_status={} reason={} X-Tt-Logid=unavailable",
                    msg->type == ix::WebSocketMessageType::Error ? "error" : "close",
                    phase, msg->type == ix::WebSocketMessageType::Error ? msg->errorInfo.http_status : 0, safe_reason);
+      }
       HandleConnectionLost(msg->type == ix::WebSocketMessageType::Error ?
                            "websocket_error" : "connection_lost");
       return;
