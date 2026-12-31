@@ -23,7 +23,7 @@ jobs:
       - name: Fetch CA bundle and package
         run: |
           set -euo pipefail
-          curl -fsSL --retry 3 -o dist-native/assets/ca-certificates.crt https://curl.se/ca/cacert.pem
+          cp /etc/ssl/certs/ca-certificates.crt dist-native/assets/ca-certificates.crt
           tar -czf xiaoai-native-lx06.tar.gz -C dist-native .
           ls -lh xiaoai-native-lx06.tar.gz
           sha256sum xiaoai-native-lx06.tar.gz
