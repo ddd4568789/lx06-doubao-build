@@ -1,0 +1,91 @@
+name: Build LX06 runtime package
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      BUILD_JOBS: 4
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache sherpa-onnx source & static libs
+        uses: actions/cache@v4
+        with:
+          path: xiaoai-plus/assets/sherpa_onnx_static
+          key: sherpa-static-${{ hashFiles('xiaoai-plus/toolchain/build-sherpa-static.sh', 'xiaoai-plus/toolchain/Dockerfile', 'xiaoai-plus/toolchain/sherpa-kws-observability.patch') }}
+
+      - name: Build toolchain image and sherpa-onnx static libs
+        run: |
+          if compgen -G "xiaoai-plus/assets/sherpa_onnx_static/lib/*.a" > /dev/null; then
+            echo "sherpa static libs found in cache, skip rebuild"
+            make -C xiaoai-plus/toolchain build
+          else
+            bash xiaoai-plus/toolchain/build-sherpa-static.sh
+          fi
+
+      - name: Build ARMv7 speaker binary
+        run: bash scripts/build_lx06.sh
+
+      - name: Fetch KWS model and CA bundle
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/kws
+          curl -fsSL --retry 3 -o /tmp/kws.tar.bz2 \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20.tar.bz2
+          tar -xjf /tmp/kws.tar.bz2 -C /tmp/kws
+          curl -fsSL --retry 3 -o /tmp/ca-certificates.crt https://curl.se/ca/cacert.pem
+
+      - name: Assemble runtime package
+        run: |
+          set -euo pipefail
+          K=$(find /tmp/kws -maxdepth 1 -type d -name 'sherpa-onnx-kws-*' | head -1)
+          test -n "$K"
+          PKG=/tmp/pkg
+          mkdir -p "$PKG/assets" "$PKG/keywords"
+          cp xiaoai-plus/build-armv7/xiaoai_plus_speaker "$PKG/"
+          cp xiaoai-plus/keywords/keywords_doubao_repeat_end.txt "$PKG/keywords/"
+          cp /tmp/ca-certificates.crt "$PKG/assets/ca-certificates.crt"
+
+          ENC=$(find "$K" -maxdepth 1 -name 'encoder*chunk-16*.int8*.onnx' | head -1)
+          DEC=$(find "$K" -maxdepth 1 -name 'decoder*chunk-16*.onnx' | head -1)
+          JOI=$(find "$K" -maxdepth 1 -name 'joiner*chunk-16*.int8*.onnx' | head -1)
+          TOK=$(find "$K" -maxdepth 1 -name 'tokens.txt' | head -1)
+          for f in "$ENC" "$DEC" "$JOI" "$TOK"; do
+            if [ -z "$f" ]; then echo "missing model file"; ls -la "$K"; exit 1; fi
+          done
+          cp "$ENC" "$PKG/assets/encoder.onnx"
+          cp "$DEC" "$PKG/assets/decoder.onnx"
+          cp "$JOI" "$PKG/assets/joiner.onnx"
+          cp "$TOK" "$PKG/assets/tokens.txt"
+
+          tar -czf xiaoai-lx06.tar.gz -C "$PKG" .
+          ls -lh xiaoai-lx06.tar.gz
+          sha256sum xiaoai-lx06.tar.gz
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: xiaoai-lx06-runtime
+          path: xiaoai-lx06.tar.gz
+          retention-days: 30
+
+      - name: Publish release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: lx06-runtime-${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" xiaoai-lx06.tar.gz \
+            --title "LX06 runtime ${{ github.run_number }}" \
+            --notes "Built from ${GITHUB_SHA} on ubuntu-latest" \
+            --latest
+          echo "PKG_URL=https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/xiaoai-lx06.tar.gz" >> "$GITHUB_STEP_SUMMARY"
