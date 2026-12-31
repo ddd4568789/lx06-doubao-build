@@ -11,6 +11,9 @@
 #include <thread>
 #include <fcntl.h>
 #include <unistd.h>
+#include <netdb.h>
+#include <arpa/inet.h>
+#include <sys/socket.h>
 #include <nlohmann/json.hpp>
 
 #include "common/log.hpp"
@@ -476,6 +479,27 @@ bool Client::OpenConnection(std::chrono::milliseconds timeout) {
   const TransportEnvelope envelope=fresh_envelope_; // Immutable registration-time source.
   const IdentitySessionOrigin identity_origin=identity_origin_; // Immutable WS-registration binding.
   auto ws = std::make_unique<ix::WebSocket>();
+  {
+    std::string full = cfg_.realtime.ws_url();
+    std::string hostport = full.substr(full.find("://") + 3);
+    hostport = hostport.substr(0, hostport.find('/'));
+    auto t0 = std::chrono::steady_clock::now();
+    struct addrinfo hints{}, *res = nullptr;
+    hints.ai_family = AF_UNSPEC; hints.ai_socktype = SOCK_STREAM;
+    int rc = getaddrinfo(hostport.c_str(), "443", &hints, &res);
+    int64_t ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    std::string first_ip = "none"; int cnt = 0;
+    if (res) {
+      for (auto p = res; p; p = p->ai_next) {  cnt++; }
+      char buf[INET6_ADDRSTRLEN] = {0};
+      if (res->ai_family == AF_INET) inet_ntop(AF_INET, &((struct sockaddr_in*)res->ai_addr)->sin_addr, buf, sizeof(buf));
+      else inet_ntop(AF_INET6, &((struct sockaddr_in6*)res->ai_addr)->sin6_addr, buf, sizeof(buf));
+      first_ip = std::string(buf) + " (count=" + std::to_string(cnt) + ")";
+      freeaddrinfo(res);
+    }
+    kLog->warn("DIAG dns host={} rc={} first={} ms={} ca={} ca_readable={}", hostport, rc, first_ip, ms,
+               cfg_.realtime.preset.ca_file, access(cfg_.realtime.preset.ca_file.c_str(), R_OK) == 0 ? 1 : 0);
+  }
   ws->setUrl(cfg_.realtime.ws_url());
   ws->disableAutomaticReconnection();
   ix::WebSocketHttpHeaders headers;
@@ -521,9 +545,15 @@ bool Client::OpenConnection(std::chrono::milliseconds timeout) {
       if (msg->type == ix::WebSocketMessageType::Close && std::string_view(phase) == "closed")
         kLog->info("handshake/socket event=close phase=closed http_status=0 X-Tt-Logid=unavailable");
       else
-        kLog->warn("handshake/socket event={} phase={} http_status={} X-Tt-Logid=unavailable",
+        std::string safe_reason = msg->type == ix::WebSocketMessageType::Error ? msg->errorInfo.reason : msg->closeInfo.reason;
+        if (!cfg_.realtime.api_key.empty()) {
+          size_t pos;
+          while ((pos = safe_reason.find(cfg_.realtime.api_key)) != std::string::npos) safe_reason.replace(pos, cfg_.realtime.api_key.size(), "***");
+        }
+        if (safe_reason.size() > 200) safe_reason.resize(200);
+        kLog->warn("handshake/socket event={} phase={} http_status={} reason={} X-Tt-Logid=unavailable",
                    msg->type == ix::WebSocketMessageType::Error ? "error" : "close",
-                   phase, msg->type == ix::WebSocketMessageType::Error ? msg->errorInfo.http_status : 0);
+                   phase, msg->type == ix::WebSocketMessageType::Error ? msg->errorInfo.http_status : 0, safe_reason);
       HandleConnectionLost(msg->type == ix::WebSocketMessageType::Error ?
                            "websocket_error" : "connection_lost");
       return;
@@ -556,8 +586,11 @@ bool Client::OpenConnection(std::chrono::milliseconds timeout) {
     ws_->start();
   }
   std::unique_lock<std::mutex> lock(conn_mu_);
-  const bool signaled = conn_cv_.wait_for(lock, std::min(timeout, std::chrono::milliseconds(8000)),
+  auto wt0 = std::chrono::steady_clock::now();
+  const bool signaled = conn_cv_.wait_for(lock, std::min(timeout, std::chrono::milliseconds(15000)),
                                           [this] { return connected_ || connection_failed_; });
+  int64_t wms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - wt0).count();
+  kLog->warn("DIAG wait_for signaled={} connected={} failed={} elapsed_ms={}", signaled, connected_, connection_failed_, wms);
   return signaled && connected_;
 }
 
