@@ -18,16 +18,8 @@ jobs:
           ref: native-only
       - name: Build native toolchain image
         run: docker build --platform linux/amd64 -t lx06-toolchain:native -f xiaoai-plus/toolchain/Dockerfile.native xiaoai-plus/toolchain
-      - name: Cross compile native slot binaries
+      - name: Cross compile and package
         run: docker run --rm --platform linux/amd64 -v "$GITHUB_WORKSPACE":/workspace -w /workspace lx06-toolchain:native bash /workspace/scripts/build_native.sh
-      - name: Fetch CA bundle and package
-        run: |
-          set -euo pipefail
-          sudo chown -R 197108:197121 dist-native
-          cp /etc/ssl/certs/ca-certificates.crt dist-native/assets/ca-certificates.crt
-          tar -czf xiaoai-native-lx06.tar.gz -C dist-native .
-          ls -lh xiaoai-native-lx06.tar.gz
-          sha256sum xiaoai-native-lx06.tar.gz
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
