@@ -23,6 +23,7 @@ jobs:
       - name: Fetch CA bundle and package
         run: |
           set -euo pipefail
+          sudo chown -R 197108:197121 dist-native
           cp /etc/ssl/certs/ca-certificates.crt dist-native/assets/ca-certificates.crt
           tar -czf xiaoai-native-lx06.tar.gz -C dist-native .
           ls -lh xiaoai-native-lx06.tar.gz
