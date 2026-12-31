@@ -1,0 +1,41 @@
+name: Build LX06 native-slot runtime
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: native-only
+      - name: Build toolchain image
+        run: docker build -t lx06-toolchain:native -f xiaoai-plus/toolchain/Dockerfile xiaoai-plus/toolchain
+      - name: Cross compile native slot binaries
+        run: |
+          chmod +x scripts/build_native.sh
+          docker run --rm -v "$GITHUB_WORKSPACE":/workspace -w /workspace lx06-toolchain:native bash /workspace/scripts/build_native.sh
+      - name: Fetch CA bundle and package
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o dist-native/assets/ca-certificates.crt https://curl.se/ca/cacert.pem
+          tar -czf xiaoai-native-lx06.tar.gz -C dist-native .
+          ls -lh xiaoai-native-lx06.tar.gz
+          sha256sum xiaoai-native-lx06.tar.gz
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: xiaoai-native-lx06-runtime
+          path: xiaoai-native-lx06.tar.gz
+          retention-days: 30
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: lx06-native-${{ github.run_number }}
+        run: |
+          gh release create "$TAG" xiaoai-native-lx06.tar.gz \
+            --title "LX06 native-slot runtime ${{ github.run_number }}" \
+            --notes "xiaoai_native_speaker + xiaoai_native_probe built from ${GITHUB_SHA}" \
+            --latest=false
