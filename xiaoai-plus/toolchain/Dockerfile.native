@@ -1,0 +1,38 @@
+# syntax=docker/dockerfile:1
+FROM --platform=linux/amd64 debian:bookworm-slim
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+      ca-certificates curl git make cmake ninja-build pkg-config python3 xz-utils \
+      gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf binutils-arm-linux-gnueabihf \
+      libc6-dev-armhf-cross linux-libc-dev-armhf-cross \
+    && rm -rf /var/lib/apt/lists/*
+
+# Fetch armhf dev packages without invoking apt dependency solver.
+RUN dpkg --add-architecture armhf \
+    && apt-get update \
+    && mkdir -p /tmp/debs /tmp/raw /opt/sysroot/usr/include /opt/sysroot/usr/lib /opt/sysroot/lib \
+    && cd /tmp/debs \
+    && apt-get download libc6:armhf libc6-dev:armhf linux-libc-dev:armhf libssl-dev:armhf libssl3:armhf zlib1g-dev:armhf zlib1g:armhf \
+    && for f in /tmp/debs/*.deb; do dpkg -x "$f" /tmp/raw; done \
+    && cp -a /usr/arm-linux-gnueabihf/include/. /opt/sysroot/usr/include/ \
+    && cp -a /usr/arm-linux-gnueabihf/lib/. /opt/sysroot/usr/lib/ \
+    && cp -a /tmp/raw/usr/lib/arm-linux-gnueabihf/*.a /opt/sysroot/usr/lib/ \
+    && mkdir -p /opt/sysroot/usr/lib/arm-linux-gnueabihf /opt/sysroot/usr/arm-linux-gnueabihf/lib \
+    && cp -a /opt/sysroot/usr/lib/*.a /opt/sysroot/usr/lib/*.o /opt/sysroot/usr/lib/arm-linux-gnueabihf/ \
+    && cp -a /opt/sysroot/usr/lib/*.a /opt/sysroot/usr/lib/*.o /opt/sysroot/usr/arm-linux-gnueabihf/lib/ \
+    && cp -a /usr/arm-linux-gnueabihf/lib/. /opt/sysroot/lib/ \
+    && cp -a /opt/sysroot/usr/lib/*.a /opt/sysroot/lib/ \
+    && cp -a /tmp/raw/usr/include/openssl /opt/sysroot/usr/include/ \
+    && cp -a /tmp/raw/usr/include/arm-linux-gnueabihf/openssl/. /opt/sysroot/usr/include/openssl/ \
+    && cp -a /tmp/raw/usr/include/zlib.h /tmp/raw/usr/include/zconf.h /opt/sysroot/usr/include/ \
+    && ls -lh /opt/sysroot/usr/lib/libssl.a /opt/sysroot/usr/lib/libcrypto.a /opt/sysroot/usr/lib/libz.a /opt/sysroot/usr/lib/libc.a \
+    && ls -l /opt/sysroot/usr/include/openssl/ssl.h /opt/sysroot/usr/include/zlib.h \
+    && rm -rf /tmp/debs /tmp/raw /var/lib/apt/lists/*
+
+ENV PKG_CONFIG_ALLOW_CROSS=1
+ENV PKG_CONFIG_SYSROOT_DIR=/opt/sysroot
+WORKDIR /workspace
+CMD ["/bin/bash"]
